@@ -1,10 +1,10 @@
 // Offline app shell. Bump VERSION whenever app files change so phones pick up the update.
-const VERSION = "langroll-v28";
+const VERSION = "langroll-v33";
 const SHELL = [
   "./",
   "index.html",
   "app.css?v=14",
-  "content.js?v=9",
+  "content.js?v=13",
   "srs.js?v=5",
   "app.js?v=23",
   "config.js?v=1",
