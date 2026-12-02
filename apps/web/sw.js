@@ -3,10 +3,10 @@ const VERSION = "langroll-v29";
 const SHELL = [
   "./",
   "index.html",
-  "app.css?v=14",
+  "app.css?v=15",
   "content.js?v=9",
   "srs.js?v=5",
-  "app.js?v=23",
+  "app.js?v=24",
   "config.js?v=1",
   "sync.js?v=4",
   "watch.js?v=3",

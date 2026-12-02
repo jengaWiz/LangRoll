@@ -16,7 +16,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@500;700;800;900&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="app.css?v=14">
+  <link rel="stylesheet" href="app.css?v=15">
 </head>
 <body>
   <div class="app">
@@ -29,7 +29,21 @@
         <div class="lang-grid" id="lang-grid"></div>
         <h2>Daily goal</h2>
         <div class="goal-row" id="goal-row"></div>
+        <div class="age-field" id="age-field">
+          <h2><label for="age">How old are you?</label></h2>
+          <input class="age-input" id="age" type="number" inputmode="numeric" min="1" max="120" placeholder="Your age" autocomplete="off">
+        </div>
         <button class="btn" id="start" disabled>Start scrolling</button>
+        <p class="onboard-fine" id="agree">By starting, you agree to the <a href="terms.html">Terms</a> and the <a href="privacy.html">Privacy</a> page.</p>
+      </div>
+    </section>
+
+    <!-- ======================= TOO YOUNG ======================= -->
+    <section class="screen onboard" id="too-young" hidden>
+      <div class="onboard-inner">
+        <a class="logo" href="../"><span class="logo-mark" aria-hidden="true"></span>LangRoll</a>
+        <h1>Sorry, LangRoll is for people 13 and older.</h1>
+        <p class="onboard-copy">We'd love to have you back when you're 13. Until then, nothing has been saved about you.</p>
       </div>
     </section>
 
@@ -116,6 +130,6 @@
   <script src="srs.js?v=5"></script>
   <script src="watch.js?v=3"></script>
   <script src="recorder.js?v=1"></script>
-  <script src="app.js?v=23"></script>
+  <script src="app.js?v=24"></script>
 </body>
 </html>

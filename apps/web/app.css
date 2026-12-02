@@ -172,6 +172,23 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .onboard h2 { margin-top: 6px; font-size: 1.1rem; font-weight: 800; }
 .onboard .btn { margin-top: auto; }
 
+.onboard-fine { margin: -6px 0 0; color: var(--muted); font-size: 0.8rem; text-align: center; }
+.onboard-fine a { color: var(--violet); font-weight: 700; }
+.onboard-copy { margin: 0; color: var(--muted); font-size: 1.05rem; }
+.age-input {
+  width: 100%;
+  padding: 14px;
+  border: 2px solid var(--line);
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.7);
+  color: var(--ink);
+  font: inherit;
+  font-size: 1.05rem;
+  appearance: textfield;
+}
+.age-input:focus { border-color: var(--red); background: #fff; outline: none; }
+.age-input::-webkit-inner-spin-button, .age-input::-webkit-outer-spin-button { margin: 0; appearance: none; }
+
 .lang-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
 .lang-btn, .goal-btn {
   display: flex;

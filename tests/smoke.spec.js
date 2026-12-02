@@ -78,6 +78,8 @@ test.describe("app", () => {
     await page.goto("/app/");
     await page.locator("#lang-grid button").first().click();
     await page.locator("#goal-row button").first().click();
+    await expect(page.locator("#start")).toBeDisabled(); // until they give their age
+    await page.locator("#age").fill("16");
     await page.locator("#start").click();
     await expect(page.locator("#feed-screen")).toBeVisible();
     await expect(page.locator("#feed .clip").first()).toBeVisible();
@@ -115,6 +117,19 @@ test.describe("app", () => {
     await page.locator("a.back").click();
     await expect(page).toHaveURL(/\/app\/$/);
     expect(problems).toEqual([]);
+  });
+
+  test("asks the age only when setting up, not when changing language", async ({ page }) => {
+    await page.goto("/app/");
+    await expect(page.locator("#age-field")).toBeVisible();
+    await expect(page.locator("#agree a")).toHaveText(["Terms", "Privacy"]);
+    await onboard(page);
+    await page.locator('#tabbar [data-screen="me"]').click();
+    await page.locator("#change-lang").click();
+    await expect(page.locator("#onboard")).toBeVisible();
+    await expect(page.locator("#age-field")).toBeHidden();
+    await expect(page.locator("#agree")).toBeHidden();
+    await expect(page.locator("#start")).toBeEnabled();
   });
 
   test("terms page loads, fits the screen and links to privacy and back to the app", async ({ page }) => {
@@ -487,6 +502,27 @@ test.describe("app", () => {
       expect(calls.signups).toBe(1);
       // WebKit reports an upload cut off by the reload as an access-control error; the app handles it.
       expect(problems.filter((p) => !/api\.test\/events due to access control checks/.test(p))).toEqual([]);
+    });
+
+    test("turns away under-13s without creating an account, even after a reload", async ({ page }) => {
+      const problems = watchForErrors(page);
+      const calls = await fakeBackend(page);
+      await page.goto("/app/");
+      await page.locator("#lang-grid button").first().click();
+      await page.locator("#age").fill("12");
+      await page.locator("#start").click();
+      await expect(page.locator("#too-young")).toBeVisible();
+      await expect(page.locator("#tabbar")).toBeHidden();
+
+      await page.reload();
+      await expect(page.locator("#too-young")).toBeVisible();
+      await expect(page.locator("#onboard")).toBeHidden();
+      expect(calls.signups).toBe(0);
+      expect(calls.profiles).toEqual([]);
+      // Their age isn't kept anywhere, only the fact that this phone was turned away.
+      const stored = await page.evaluate(() => Object.entries(localStorage).map(([k, v]) => `${k}=${v}`).join("\n"));
+      expect(stored).not.toContain("12");
+      expect(problems).toEqual([]);
     });
 
     test("keeps working when sign-in fails", async ({ page }) => {
@@ -1082,6 +1118,7 @@ function captionOverlap(clip) {
 async function onboard(page) {
   await page.locator("#lang-grid button").first().click();
   await page.locator("#goal-row button").first().click();
+  await page.locator("#age").fill("16");
   await page.locator("#start").click();
   await expect(page.locator("#feed .clip.active")).toHaveCount(1);
 }

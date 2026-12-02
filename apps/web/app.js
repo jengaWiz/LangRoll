@@ -1206,11 +1206,11 @@ function duelClick(el, btn) {
 // =========================================================
 // Screens: onboarding, feed, deck, profile
 // =========================================================
-const screens = { onboard: $("#onboard"), feed: $("#feed-screen"), deck: $("#deck-screen"), me: $("#me-screen") };
+const screens = { onboard: $("#onboard"), tooYoung: $("#too-young"), feed: $("#feed-screen"), deck: $("#deck-screen"), me: $("#me-screen") };
 
 function show(name) {
   Object.entries(screens).forEach(([k, el]) => { el.hidden = k !== name; });
-  $("#tabbar").hidden = name === "onboard";
+  $("#tabbar").hidden = name === "onboard" || name === "tooYoung";
   $$("#tabbar button").forEach((b) => b.classList.toggle("active", b.dataset.screen === name));
   if (name !== "feed") { stopSpeech(); Watch.pause(); }
   if (name === "deck") renderDeck();
@@ -1231,14 +1231,34 @@ $$(".top-tabs .tab").forEach((t) => t.addEventListener("click", () => switchMode
 let pickLang = state.lang;
 let pickGoal = state.goal;
 
+// LangRoll is for 13 and over (COPPA). New learners are asked their age without being told the
+// cutoff, so the question doesn't invite a fib. The age itself is never stored: only, for anyone
+// under 13, a flag on this phone that keeps them out if they reload and try another age.
+const MIN_AGE = 13;
+const TOO_YOUNG = "langroll:too-young";
+function isTooYoung() {
+  try { return localStorage.getItem(TOO_YOUNG) === "1"; } catch (e) { return false; }
+}
+function enteredAge() {
+  const n = Number($("#age").value);
+  return Number.isInteger(n) && n >= 1 && n <= 120 ? n : null;
+}
+function updateStart() {
+  const asksAge = !state.lang;
+  $("#start").disabled = !pickLang || (asksAge && enteredAge() === null);
+}
+
 function renderOnboard() {
   $("#lang-grid").innerHTML = Object.entries(LANGS).map(([code, L]) =>
     `<button class="lang-btn${code === pickLang ? " on" : ""}" data-lang="${code}"><span>${L.flag}</span><b>${L.name}</b></button>`).join("");
   $("#goal-row").innerHTML = GOALS.map((g) =>
     `<button class="goal-btn${g.xp === pickGoal ? " on" : ""}" data-goal="${g.xp}"><b>${g.label}</b><small>${g.sub}</small></button>`).join("");
-  $("#start").disabled = !pickLang;
+  // Age and the terms note only matter the first time, not when changing language later.
+  $("#age-field").hidden = $("#agree").hidden = Boolean(state.lang);
   $("#start").textContent = state.lang ? "Save" : "Start scrolling";
+  updateStart();
 }
+$("#age").addEventListener("input", updateStart);
 
 $("#lang-grid").addEventListener("click", (e) => {
   const b = e.target.closest(".lang-btn");
@@ -1309,6 +1329,11 @@ function migrateLocalDeck() {
 }
 
 $("#start").addEventListener("click", () => {
+  if (!state.lang && enteredAge() < MIN_AGE) {
+    try { localStorage.setItem(TOO_YOUNG, "1"); } catch (e) { /* storage blocked */ }
+    show("tooYoung");
+    return;
+  }
   const changed = pickLang !== state.lang;
   state.lang = pickLang;
   state.goal = pickGoal;
@@ -1471,6 +1496,8 @@ if (state.lang) {
   buildFeed();
   show("feed");
   syncProfile();
+} else if (isTooYoung()) {
+  show("tooYoung");
 } else {
   show("onboard");
 }
