@@ -117,6 +117,18 @@ test.describe("app", () => {
     expect(problems).toEqual([]);
   });
 
+  test("terms page loads, fits the screen and links to privacy and back to the app", async ({ page }) => {
+    const problems = watchForErrors(page);
+    await page.goto("/app/terms.html");
+    await expect(page.locator("h1")).toHaveText("Terms");
+    await expect(page.locator("text=at least 13").first()).toBeVisible();
+    await expect(page.locator('a[href="privacy.html"]').first()).toBeVisible();
+    await expectNoSideScroll(page);
+    await page.locator("a.back").click();
+    await expect(page).toHaveURL(/\/app\/$/);
+    expect(problems).toEqual([]);
+  });
+
   test("flip cards show the word before the answer", async ({ page }) => {
     await page.goto("/app/");
     await onboard(page);

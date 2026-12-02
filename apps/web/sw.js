@@ -1,5 +1,5 @@
 // Offline app shell. Bump VERSION whenever app files change so phones pick up the update.
-const VERSION = "langroll-v28";
+const VERSION = "langroll-v29";
 const SHELL = [
   "./",
   "index.html",
@@ -13,6 +13,7 @@ const SHELL = [
   "recorder.js?v=1",
   "vendor/supabase-js-2.118.0.js",
   "privacy.html",
+  "terms.html",
   "audio/manifest.json",
   "manifest.webmanifest",
   "icon.svg",
