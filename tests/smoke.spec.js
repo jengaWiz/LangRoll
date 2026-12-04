@@ -117,6 +117,14 @@ test.describe("app", () => {
     expect(problems).toEqual([]);
   });
 
+  test("doesn't offer saving progress when there's no server to save to", async ({ page }) => {
+    await page.goto("/app/");
+    await onboard(page);
+    await page.locator('#tabbar [data-screen="me"]').click();
+    await expect(page.locator("#me-screen")).toBeVisible();
+    await expect(page.locator("#account-row")).toBeHidden();
+  });
+
   test("flip cards show the word before the answer", async ({ page }) => {
     await page.goto("/app/");
     await onboard(page);
@@ -290,19 +298,41 @@ test.describe("app", () => {
     const USER = "11111111-2222-4333-8444-555555555555";
     const b64 = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
     const exp = () => Math.floor(Date.now() / 1000) + 3600;
-    const jwt = () => `${b64({ alg: "ES256", typ: "JWT" })}.${b64({ sub: USER, aud: "authenticated", exp: exp(), is_anonymous: true })}.sig`;
-    const cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "authorization,content-type,apikey,x-client-info,x-supabase-api-version", "access-control-allow-methods": "GET,POST,PATCH,OPTIONS" };
+    const jwt = (isAnonymous = true) => `${b64({ alg: "ES256", typ: "JWT" })}.${b64({ sub: USER, aud: "authenticated", exp: exp(), is_anonymous: isAnonymous })}.sig`;
+    const cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "authorization,content-type,apikey,x-client-info,x-supabase-api-version", "access-control-allow-methods": "GET,POST,PUT,PATCH,DELETE,OPTIONS" };
 
     // A stand-in Supabase and API that record what the app sends.
     // `events(batch, n)` decides each POST /events reply; by default everything is accepted.
     const today = () => new Date().toLocaleDateString("en-CA");
     const noProgress = () => ({ totalXp: 0, today: { day: today(), xp: 0, goalXp: 30, goalHit: false }, streak: { current: 0, longest: 0 } });
 
-    async function fakeBackend(page, { signupFails = false, events, progress = noProgress, cards = () => [], deleteStatus = 204, assess } = {}) {
-      const calls = { signups: 0, profiles: [], uploads: [], pulls: 0, feedback: [], deletes: [], speech: [] };
+    // `takenEmails` already have accounts; `code` is the one Supabase "emails" to confirm an address.
+    async function fakeBackend(page, { signupFails = false, events, progress = noProgress, cards = () => [], deleteStatus = 204, assess, takenEmails = [], code = "123456" } = {}) {
+      const calls = { signups: 0, profiles: [], uploads: [], pulls: 0, feedback: [], deletes: [], speech: [], emailChanges: [], verifies: [] };
+      const user = (fields) => ({ id: USER, aud: "authenticated", role: "authenticated", app_metadata: {}, user_metadata: {}, created_at: new Date().toISOString(), ...fields });
+      const authFails = (status, errorCode, msg) => ({ status, headers: cors, json: { code: status, error_code: errorCode, msg } });
       await page.route(`${SUPABASE}/auth/v1/**`, async (route) => {
-        if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers: cors });
-        if (!route.request().url().includes("/signup")) return route.fulfill({ status: 404, headers: cors, json: {} });
+        const req = route.request();
+        if (req.method() === "OPTIONS") return route.fulfill({ status: 204, headers: cors });
+        if (req.method() === "PUT" && req.url().includes("/user")) {
+          const { email } = req.postDataJSON();
+          calls.emailChanges.push(email);
+          if (takenEmails.includes(email)) return route.fulfill(authFails(422, "email_exists", "A user with this email address has already been registered"));
+          return route.fulfill({ headers: cors, json: user({ is_anonymous: true, email: "", new_email: email }) });
+        }
+        if (req.method() === "POST" && req.url().includes("/verify")) {
+          const body = req.postDataJSON();
+          calls.verifies.push({ email: body.email, token: body.token, type: body.type });
+          if (body.token !== code) return route.fulfill(authFails(403, "otp_expired", "Token has expired or is invalid"));
+          return route.fulfill({
+            headers: cors,
+            json: {
+              access_token: jwt(false), token_type: "bearer", expires_in: 3600, expires_at: exp(), refresh_token: "r2",
+              user: user({ is_anonymous: false, email: body.email }),
+            },
+          });
+        }
+        if (!req.url().includes("/signup")) return route.fulfill({ status: 404, headers: cors, json: {} });
         calls.signups++;
         if (signupFails) return route.fulfill({ status: 500, headers: cors, json: { message: "down" } });
         const token = jwt();
@@ -310,7 +340,7 @@ test.describe("app", () => {
           headers: cors,
           json: {
             access_token: token, token_type: "bearer", expires_in: 3600, expires_at: exp(), refresh_token: "r1",
-            user: { id: USER, aud: "authenticated", role: "authenticated", is_anonymous: true, app_metadata: {}, user_metadata: {}, created_at: new Date().toISOString() },
+            user: user({ is_anonymous: true }),
           },
         });
       });
@@ -475,6 +505,52 @@ test.describe("app", () => {
       expect(calls.signups).toBe(1);
       // WebKit reports an upload cut off by the reload as an access-control error; the app handles it.
       expect(problems.filter((p) => !/api\.test\/events due to access control checks/.test(p))).toEqual([]);
+    });
+
+    test("a guest saves their progress with an email and a code", async ({ page }) => {
+      const problems = watchForErrors(page);
+      const calls = await fakeBackend(page);
+      await page.goto("/app/");
+      await onboard(page);
+      await openYou(page);
+      await expect(page.locator("#account-text")).toHaveText("Your progress is only on this phone");
+
+      await page.locator("#account-save").click();
+      await page.locator("#save-email").fill("ana@example.com");
+      await page.locator("#save-send").click();
+      await expect(page.locator("#save-code-to")).toHaveText("ana@example.com");
+      expect(calls.emailChanges).toEqual(["ana@example.com"]);
+
+      await page.locator("#save-code").fill("999999");
+      await page.locator("#save-confirm").click();
+      await expect(page.locator("#save-code-error")).toContainText("didn't work");
+
+      await page.locator("#save-code").fill("123456");
+      await page.locator("#save-confirm").click();
+      await expect(page.locator("#save-sheet")).toBeHidden();
+      await expect(page.locator("#toast")).toContainText("Progress saved");
+      await expect(page.locator("#account-text")).toHaveText("Signed in as ana@example.com");
+      await expect(page.locator("#account-save")).toBeHidden();
+      expect(calls.verifies.at(-1)).toEqual({ email: "ana@example.com", token: "123456", type: "email_change" });
+
+      // Still the same account after a reload: no new guest, and the server sees the signed-in token.
+      await page.reload();
+      await openYou(page);
+      await expect(page.locator("#account-text")).toHaveText("Signed in as ana@example.com");
+      expect(calls.signups).toBe(1);
+      expect(problems.filter((p) => !/403|access control checks/.test(p))).toEqual([]);
+    });
+
+    test("explains when the email already has an account", async ({ page }) => {
+      await fakeBackend(page, { takenEmails: ["ana@example.com"] });
+      await page.goto("/app/");
+      await onboard(page);
+      await openYou(page);
+      await page.locator("#account-save").click();
+      await page.locator("#save-email").fill("ana@example.com");
+      await page.locator("#save-send").click();
+      await expect(page.locator("#save-email-error")).toHaveText("That email already has a LangRoll account.");
+      await expect(page.locator("#save-code-form")).toBeHidden();
     });
 
     test("keeps working when sign-in fails", async ({ page }) => {

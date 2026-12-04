@@ -1378,6 +1378,7 @@ async function promptInstall() {
 
 function renderMe() {
   rollDay();
+  renderAccount();
   const L = lang();
   const pct = Math.min(100, Math.round((state.today.xp / state.goal) * 100));
   $("#me-lang").textContent = `${L.flag} ${L.name}`;
@@ -1443,6 +1444,79 @@ $("#feedback-form").addEventListener("submit", async (e) => {
     toast(err.status === 429 ? "That's a lot of feedback. Try again in a bit" : "Couldn't send. Check your connection and try again", 3500);
   } finally {
     send.disabled = false;
+  }
+});
+
+// --- save your progress ---
+// A guest's progress lives in an account tied to this browser. Confirming an email makes it a
+// real account (the same one, so nothing moves) that they can sign in to anywhere.
+async function renderAccount() {
+  const who = await Sync.account().catch(() => null);
+  $("#account-row").hidden = !who;
+  if (!who) return;
+  $("#account-save").hidden = !who.isGuest;
+  $("#account-text").innerHTML = who.isGuest
+    ? "Your progress is only on this phone"
+    : `Signed in as <b>${esc(who.email || "")}</b>`;
+}
+
+const saveSheet = $("#save-sheet");
+let savingEmail = "";
+
+function showSaveStep(step) {
+  $("#save-email-form").hidden = step !== "email";
+  $("#save-code-form").hidden = step !== "code";
+  $("#save-email-error").textContent = $("#save-code-error").textContent = "";
+  (step === "email" ? $("#save-email") : $("#save-code")).focus();
+}
+
+// Supabase's error codes, in words a learner can act on.
+function accountProblem(err) {
+  if (err.code === "email_exists") return "That email already has a LangRoll account.";
+  if (err.code === "otp_expired") return "That code didn't work. Check it, or go back and send a new one.";
+  if (err.status === 429) return "Too many tries. Wait a minute, then try again.";
+  if (err.code === "email_address_invalid" || err.code === "validation_failed") return "That email doesn't look right.";
+  return "Couldn't reach LangRoll. Check your connection and try again.";
+}
+
+$("#account-save").addEventListener("click", () => {
+  saveSheet.showModal();
+  showSaveStep("email");
+});
+$("#save-back").addEventListener("click", () => showSaveStep("email"));
+
+$("#save-email-form").addEventListener("submit", async (e) => {
+  if (e.submitter?.value !== "send") return; // Cancel just closes the sheet
+  e.preventDefault();
+  const send = $("#save-send");
+  send.disabled = true;
+  try {
+    savingEmail = $("#save-email").value.trim();
+    await Sync.startSaving(savingEmail);
+    $("#save-code-to").textContent = savingEmail;
+    $("#save-code").value = "";
+    showSaveStep("code");
+  } catch (err) {
+    $("#save-email-error").textContent = accountProblem(err);
+  } finally {
+    send.disabled = false;
+  }
+});
+
+$("#save-code-form").addEventListener("submit", async (e) => {
+  if (e.submitter?.value !== "confirm") return;
+  e.preventDefault();
+  const confirmBtn = $("#save-confirm");
+  confirmBtn.disabled = true;
+  try {
+    await Sync.confirmSaving(savingEmail, $("#save-code").value.trim());
+    saveSheet.close();
+    toast("✅ Progress saved. Sign in with this email on any device", 3500);
+    renderAccount();
+  } catch (err) {
+    $("#save-code-error").textContent = accountProblem(err);
+  } finally {
+    confirmBtn.disabled = false;
   }
 });
 

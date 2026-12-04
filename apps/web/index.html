@@ -16,7 +16,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@500;700;800;900&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="app.css?v=14">
+  <link rel="stylesheet" href="app.css?v=15">
 </head>
 <body>
   <div class="app">
@@ -75,6 +75,7 @@
       </div>
       <div class="stat-grid" id="me-stats"></div>
       <ul class="settings">
+        <li id="account-row" hidden><span id="account-text"></span><button class="link" id="account-save" hidden>Save</button></li>
         <li><span>Learning <b id="me-lang"></b></span><button class="link" id="change-lang">Change</button></li>
         <li><label for="sound-toggle">Auto-play pronunciation</label><input type="checkbox" class="switch" id="sound-toggle"></li>
         <li id="install-row" hidden><span id="install-hint">Add LangRoll to your home screen</span><button class="link" id="install">Install</button></li>
@@ -98,6 +99,31 @@
       </form>
     </dialog>
 
+    <dialog class="sheet" id="save-sheet" aria-labelledby="save-title">
+      <form method="dialog" id="save-email-form">
+        <h2 id="save-title">Save your progress</h2>
+        <p class="sheet-sub">Add your email so you keep your streak and words if you change phones or clear your browser. We'll send you a code to confirm it.</p>
+        <label class="visually-hidden" for="save-email">Email</label>
+        <input class="sheet-input" id="save-email" type="email" autocomplete="email" maxlength="254" placeholder="you@example.com" required>
+        <p class="sheet-error" id="save-email-error" role="alert"></p>
+        <div class="sheet-actions">
+          <button class="link" value="cancel" formnovalidate>Cancel</button>
+          <button class="btn" id="save-send" value="send">Send code</button>
+        </div>
+      </form>
+      <form method="dialog" id="save-code-form" hidden>
+        <h2>Check your email</h2>
+        <p class="sheet-sub">Enter the code we sent to <b id="save-code-to"></b>.</p>
+        <label class="visually-hidden" for="save-code">Code</label>
+        <input class="sheet-input code-input" id="save-code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6,10}" maxlength="10" placeholder="123456" required>
+        <p class="sheet-error" id="save-code-error" role="alert"></p>
+        <div class="sheet-actions">
+          <button class="link" id="save-back" type="button">Change email</button>
+          <button class="btn" id="save-confirm" value="confirm">Confirm</button>
+        </div>
+      </form>
+    </dialog>
+
     <!-- ======================= TAB BAR ======================= -->
     <nav class="tabbar" id="tabbar" aria-label="App" hidden>
       <button data-screen="feed" class="active"><span>▶</span>Feed</button>
@@ -110,11 +136,11 @@
 
   <script src="vendor/supabase-js-2.118.0.js"></script>
   <script src="config.js?v=1"></script>
-  <script src="sync.js?v=4"></script>
+  <script src="sync.js?v=5"></script>
   <script src="content.js?v=9"></script>
   <script src="srs.js?v=5"></script>
   <script src="watch.js?v=3"></script>
   <script src="recorder.js?v=1"></script>
-  <script src="app.js?v=23"></script>
+  <script src="app.js?v=24"></script>
 </body>
 </html>
