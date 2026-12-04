@@ -46,6 +46,32 @@ const Sync = (() => {
     return res.status === 204 ? null : res.json();
   }
 
+  // ---- Accounts ----
+  //
+  // A guest keeps their progress for good by confirming an email address. Supabase emails a code,
+  // and the code turns the guest into an account with that email: the same user, so every event,
+  // card and streak day stays exactly where it is.
+  const authError = (e) => Object.assign(new Error(e.message), { status: e.status, code: e.code });
+
+  // Who this phone is signed in as: { email, isGuest }, or null before the first sign-in.
+  async function account() {
+    if (!enabled) return null;
+    const { data } = await auth().getSession();
+    const user = data.session?.user;
+    return user ? { email: user.email || null, isGuest: user.is_anonymous === true } : null;
+  }
+
+  async function startSaving(email) {
+    await signIn();
+    const { error } = await auth().updateUser({ email });
+    if (error) throw authError(error);
+  }
+
+  async function confirmSaving(email, code) {
+    const { error } = await auth().verifyOtp({ email, token: code, type: "email_change" });
+    if (error) throw authError(error);
+  }
+
   // The learner's settings, so the server scores their days in their own timezone.
   function saveProfile({ lang, goal }) {
     return api("PATCH", "/me", {
@@ -166,5 +192,5 @@ const Sync = (() => {
     }
   }
 
-  return { enabled, signIn, api, saveProfile, record, flush, pull, sendFeedback, deleteAccount, pending: () => readOutbox().length };
+  return { enabled, signIn, api, account, startSaving, confirmSaving, saveProfile, record, flush, pull, sendFeedback, deleteAccount, pending: () => readOutbox().length };
 })();
