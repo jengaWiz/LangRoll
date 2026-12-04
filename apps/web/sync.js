@@ -72,6 +72,66 @@ const Sync = (() => {
     if (error) throw authError(error);
   }
 
+  // ---- Signing in on another device ----
+  //
+  // Sends a code to an existing account's email. It never creates an account: new accounts come
+  // from a guest saving their progress, so nobody ends up with an empty second account by mistake.
+  async function startSignIn(email) {
+    const { error } = await auth().signInWithOtp({ email, options: { shouldCreateUser: false } });
+    if (error) throw authError(error);
+  }
+
+  const unsynced = () => Object.assign(new Error("progress on this phone isn't uploaded yet"), { code: "unsynced" });
+
+  // Swaps this phone's guest for the account, then has the server move the guest's progress into
+  // it (POST /me/merge decides whose wins where both have some). Everything recorded here is
+  // uploaded first, as the guest, so nothing is left behind on the old session.
+  async function finishSignIn(email, code) {
+    await flush().catch(() => {});
+    if (readOutbox().length) throw unsynced();
+    const { data } = await auth().getSession();
+    const guestToken = data.session?.user?.is_anonymous ? data.session.access_token : null;
+    const { error } = await auth().verifyOtp({ email, token: code, type: "email" });
+    if (error) throw authError(error);
+    if (!guestToken) return { merged: false };
+    try { localStorage.setItem(MERGE, guestToken); } catch (e) { /* storage blocked */ }
+    return (await mergeGuest()) ?? { merged: false, later: true };
+  }
+
+  // A merge cut off by the network is retried on the next sync, for as long as the guest's token
+  // lasts (an hour). Returns the server's answer, or null if it should be tried again later.
+  const MERGE = "langroll:merge-guest";
+  async function mergeGuest() {
+    let guestToken = null;
+    try { guestToken = localStorage.getItem(MERGE); } catch (e) { /* storage blocked */ }
+    if (!guestToken) return null;
+    try {
+      const result = await api("POST", "/me/merge", { guestToken });
+      try { localStorage.removeItem(MERGE); } catch (e) { /* storage blocked */ }
+      return result;
+    } catch (err) {
+      // 400/403: expired, or not a guest. Retrying can't help.
+      if (err.status === 400 || err.status === 403) { try { localStorage.removeItem(MERGE); } catch (e) { /* ignore */ } }
+      return null;
+    }
+  }
+
+  // Signs this phone out of the account, after uploading what it recorded. The next launch
+  // starts a fresh guest; the account and its progress stay on the server.
+  async function signOut() {
+    await flush().catch(() => {});
+    if (readOutbox().length) throw unsynced();
+    clearTimeout(timer);
+    await auth().signOut({ scope: "local" }).catch(() => {});
+    for (const key of ["langroll:auth", OUTBOX, "langroll:migrated", MERGE]) {
+      try { localStorage.removeItem(key); } catch (e) { /* storage blocked */ }
+    }
+  }
+
+  function profile() {
+    return api("GET", "/me");
+  }
+
   // The learner's settings, so the server scores their days in their own timezone.
   function saveProfile({ lang, goal }) {
     return api("PATCH", "/me", {
@@ -171,6 +231,7 @@ const Sync = (() => {
     if (!enabled) return null;
     await flush();
     if (readOutbox().length) return null;
+    await mergeGuest();
     const [progress, deck] = await Promise.all([api("GET", "/me/progress"), api("GET", "/me/cards")]);
     if (readOutbox().length) return null; // the learner did something meanwhile; next time
     return { progress, cards: deck.cards };
@@ -187,10 +248,10 @@ const Sync = (() => {
     await api("DELETE", "/me");
     clearTimeout(timer);
     await auth().signOut({ scope: "local" }).catch(() => {});
-    for (const key of ["langroll:auth", OUTBOX, "langroll:migrated"]) {
+    for (const key of ["langroll:auth", OUTBOX, "langroll:migrated", MERGE]) {
       try { localStorage.removeItem(key); } catch (e) { /* storage blocked */ }
     }
   }
 
-  return { enabled, signIn, api, account, startSaving, confirmSaving, saveProfile, record, flush, pull, sendFeedback, deleteAccount, pending: () => readOutbox().length };
+  return { enabled, signIn, api, account, startSaving, confirmSaving, startSignIn, finishSignIn, signOut, profile, saveProfile, record, flush, pull, sendFeedback, deleteAccount, pending: () => readOutbox().length };
 })();

@@ -1447,21 +1447,47 @@ $("#feedback-form").addEventListener("submit", async (e) => {
   }
 });
 
-// --- save your progress ---
-// A guest's progress lives in an account tied to this browser. Confirming an email makes it a
-// real account (the same one, so nothing moves) that they can sign in to anywhere.
+// --- accounts: save your progress, sign in, sign out ---
+// A guest's progress lives in an account tied to this browser. Saving confirms an email, which
+// makes it a real account (the same one, so nothing moves). Signing in on another device swaps
+// that device's guest for the account and merges the guest's progress into it on the server.
 async function renderAccount() {
   const who = await Sync.account().catch(() => null);
   $("#account-row").hidden = !who;
+  $("#sign-in-row").hidden = !who?.isGuest;
   if (!who) return;
   $("#account-save").hidden = !who.isGuest;
+  $("#account-sign-out").hidden = who.isGuest;
   $("#account-text").innerHTML = who.isGuest
     ? "Your progress is only on this phone"
     : `Signed in as <b>${esc(who.email || "")}</b>`;
 }
 
-const saveSheet = $("#save-sheet");
-let savingEmail = "";
+const accountSheet = $("#save-sheet");
+const SHEET = {
+  save: {
+    title: "Save your progress",
+    sub: "Add your email so you keep your streak and words if you change phones or clear your browser. We'll send you a code to confirm it.",
+    start: (email) => Sync.startSaving(email),
+    finish: (email, code) => Sync.confirmSaving(email, code),
+  },
+  signIn: {
+    title: "Sign in",
+    sub: "Enter your account's email and we'll send you a code. Anything you've done on this phone comes with you.",
+    start: (email) => Sync.startSignIn(email),
+    finish: (email, code) => Sync.finishSignIn(email, code),
+  },
+};
+let sheetMode = "save";
+let sheetEmail = "";
+
+function openAccountSheet(mode) {
+  sheetMode = mode;
+  $("#save-title").textContent = SHEET[mode].title;
+  $("#save-sub").textContent = SHEET[mode].sub;
+  accountSheet.showModal();
+  showSaveStep("email");
+}
 
 function showSaveStep(step) {
   $("#save-email-form").hidden = step !== "email";
@@ -1472,17 +1498,30 @@ function showSaveStep(step) {
 
 // Supabase's error codes, in words a learner can act on.
 function accountProblem(err) {
-  if (err.code === "email_exists") return "That email already has a LangRoll account.";
+  if (err.code === "email_exists") return "That email already has a LangRoll account. Close this and choose Sign in.";
+  if (err.code === "otp_disabled" || err.code === "user_not_found") return "There's no LangRoll account with that email. To make one, close this and choose Save.";
   if (err.code === "otp_expired") return "That code didn't work. Check it, or go back and send a new one.";
+  if (err.code === "unsynced") return "Some of your progress hasn't uploaded yet. Check your connection and try again.";
   if (err.status === 429) return "Too many tries. Wait a minute, then try again.";
   if (err.code === "email_address_invalid" || err.code === "validation_failed") return "That email doesn't look right.";
   return "Couldn't reach LangRoll. Check your connection and try again.";
 }
 
-$("#account-save").addEventListener("click", () => {
-  saveSheet.showModal();
-  showSaveStep("email");
-});
+// After signing in, the account's settings and progress replace what this phone shows.
+async function adoptAccount() {
+  const me = await Sync.profile().catch(() => null);
+  if (me) {
+    const changed = me.learningLang && LANGS[me.learningLang] && me.learningLang !== state.lang;
+    if (changed) state.lang = me.learningLang;
+    if (me.dailyGoalXp) state.goal = me.dailyGoalXp;
+    persist();
+    if (changed) { mode = "foryou"; buildFeed(); }
+  }
+  await refreshFromServer();
+}
+
+$("#account-save").addEventListener("click", () => openAccountSheet("save"));
+$("#account-sign-in").addEventListener("click", () => openAccountSheet("signIn"));
 $("#save-back").addEventListener("click", () => showSaveStep("email"));
 
 $("#save-email-form").addEventListener("submit", async (e) => {
@@ -1491,9 +1530,9 @@ $("#save-email-form").addEventListener("submit", async (e) => {
   const send = $("#save-send");
   send.disabled = true;
   try {
-    savingEmail = $("#save-email").value.trim();
-    await Sync.startSaving(savingEmail);
-    $("#save-code-to").textContent = savingEmail;
+    sheetEmail = $("#save-email").value.trim();
+    await SHEET[sheetMode].start(sheetEmail);
+    $("#save-code-to").textContent = sheetEmail;
     $("#save-code").value = "";
     showSaveStep("code");
   } catch (err) {
@@ -1509,15 +1548,32 @@ $("#save-code-form").addEventListener("submit", async (e) => {
   const confirmBtn = $("#save-confirm");
   confirmBtn.disabled = true;
   try {
-    await Sync.confirmSaving(savingEmail, $("#save-code").value.trim());
-    saveSheet.close();
-    toast("✅ Progress saved. Sign in with this email on any device", 3500);
+    const result = await SHEET[sheetMode].finish(sheetEmail, $("#save-code").value.trim());
+    accountSheet.close();
+    if (sheetMode === "save") {
+      toast("✅ Progress saved. Sign in with this email on any device", 3500);
+    } else {
+      toast(result?.merged ? "✅ Signed in. This phone's progress was added to your account" : "✅ Signed in", 3500);
+      await adoptAccount();
+    }
     renderAccount();
   } catch (err) {
     $("#save-code-error").textContent = accountProblem(err);
   } finally {
     confirmBtn.disabled = false;
   }
+});
+
+// Signing out leaves the account's progress on the server and starts this phone afresh.
+$("#account-sign-out").addEventListener("click", async () => {
+  if (!confirm("Sign out? Your progress stays in your account. This phone starts fresh until you sign in again.")) return;
+  try {
+    await Sync.signOut();
+  } catch (err) {
+    return toast(accountProblem(err), 4000);
+  }
+  try { localStorage.removeItem(STORE_KEY); } catch (e) { /* ignore */ }
+  location.reload();
 });
 
 // --- delete my data ---
