@@ -55,15 +55,18 @@ export async function startTestApi() {
   const config = loadConfig({ NODE_ENV: "test", DATABASE_URL: db.url, SUPABASE_URL: "http://127.0.0.1:54321" });
   const app = buildApp(config, {
     db: createDb(pool),
+    // "<id>" is a guest's token and "account.<id>" a signed-in account's.
     verifyToken: async (token) => {
-      if (!/^[0-9a-f-]{36}$/.test(token)) throw new AuthError("Invalid token.");
-      return { userId: token, isAnonymous: true };
+      const match = /^(account\.)?([0-9a-f-]{36})$/.exec(token);
+      if (!match) throw new AuthError("Invalid token.");
+      return { userId: match[2]!, isAnonymous: !match[1] };
     },
   });
   return {
     app,
     pool,
     as: (user: string) => ({ authorization: `Bearer ${user}` }),
+    asAccount: (user: string) => ({ authorization: `Bearer account.${user}` }),
     stop: async () => {
       await app.close();
       await pool.end();
