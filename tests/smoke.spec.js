@@ -298,6 +298,7 @@ test.describe("app", () => {
     const USER = "11111111-2222-4333-8444-555555555555";
     const b64 = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
     const exp = () => Math.floor(Date.now() / 1000) + 3600;
+    const claims = (token) => JSON.parse(Buffer.from(token.split(".")[1], "base64url"));
     const jwt = (isAnonymous = true) => `${b64({ alg: "ES256", typ: "JWT" })}.${b64({ sub: USER, aud: "authenticated", exp: exp(), is_anonymous: isAnonymous })}.sig`;
     const cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "authorization,content-type,apikey,x-client-info,x-supabase-api-version", "access-control-allow-methods": "GET,POST,PUT,PATCH,DELETE,OPTIONS" };
 
@@ -307,8 +308,12 @@ test.describe("app", () => {
     const noProgress = () => ({ totalXp: 0, today: { day: today(), xp: 0, goalXp: 30, goalHit: false }, streak: { current: 0, longest: 0 } });
 
     // `takenEmails` already have accounts; `code` is the one Supabase "emails" to confirm an address.
-    async function fakeBackend(page, { signupFails = false, events, progress = noProgress, cards = () => [], deleteStatus = 204, assess, takenEmails = [], code = "123456" } = {}) {
-      const calls = { signups: 0, profiles: [], uploads: [], pulls: 0, feedback: [], deletes: [], speech: [], emailChanges: [], verifies: [] };
+    // `merge(n)` answers the nth POST /me/merge; `me()` is the signed-in account's GET /me.
+    async function fakeBackend(page, {
+      signupFails = false, events, progress = noProgress, cards = () => [], deleteStatus = 204, assess, takenEmails = [], code = "123456",
+      merge = () => ({ status: 200, json: { merged: true, kept: "account" } }), me = () => ({ learningLang: "es", dailyGoalXp: 30 }),
+    } = {}) {
+      const calls = { signups: 0, profiles: [], uploads: [], pulls: 0, feedback: [], deletes: [], speech: [], emailChanges: [], verifies: [], otps: [], merges: [], log: [] };
       const user = (fields) => ({ id: USER, aud: "authenticated", role: "authenticated", app_metadata: {}, user_metadata: {}, created_at: new Date().toISOString(), ...fields });
       const authFails = (status, errorCode, msg) => ({ status, headers: cors, json: { code: status, error_code: errorCode, msg } });
       await page.route(`${SUPABASE}/auth/v1/**`, async (route) => {
@@ -319,6 +324,12 @@ test.describe("app", () => {
           calls.emailChanges.push(email);
           if (takenEmails.includes(email)) return route.fulfill(authFails(422, "email_exists", "A user with this email address has already been registered"));
           return route.fulfill({ headers: cors, json: user({ is_anonymous: true, email: "", new_email: email }) });
+        }
+        if (req.method() === "POST" && req.url().includes("/otp")) {
+          const { email } = req.postDataJSON();
+          calls.otps.push(email);
+          if (!takenEmails.includes(email)) return route.fulfill(authFails(422, "otp_disabled", "Signups not allowed for otp"));
+          return route.fulfill({ headers: cors, json: {} });
         }
         if (req.method() === "POST" && req.url().includes("/verify")) {
           const body = req.postDataJSON();
@@ -347,6 +358,15 @@ test.describe("app", () => {
       await page.route(`${API}/**`, async (route) => {
         const req = route.request();
         if (req.method() === "OPTIONS") return route.fulfill({ status: 204, headers: cors });
+        if (req.method() === "POST" && req.url().endsWith("/me/merge")) {
+          calls.log.push("merge");
+          calls.merges.push({ caller: claims(req.headers().authorization.slice(7)), guest: claims(req.postDataJSON().guestToken) });
+          const reply = merge(calls.merges.length);
+          return route.fulfill({ status: reply.status, headers: cors, json: reply.json ?? {} });
+        }
+        if (req.method() === "GET" && req.url().endsWith("/me")) {
+          return route.fulfill({ headers: cors, json: { id: USER, timezone: "UTC", ...me() } });
+        }
         if (req.method() === "PATCH" && req.url().endsWith("/me")) {
           calls.profiles.push({ auth: req.headers().authorization, body: req.postDataJSON() });
           return route.fulfill({ headers: cors, json: { id: USER } });
@@ -376,6 +396,7 @@ test.describe("app", () => {
         if (req.method() === "POST" && req.url().endsWith("/events")) {
           const batch = req.postDataJSON().events;
           calls.uploads.push(batch);
+          calls.log.push("upload");
           const reply = events?.(batch, calls.uploads.length) ?? { status: 200 };
           const json = reply.json ?? { accepted: batch.map((e) => e.id), duplicates: [], rejected: [] };
           return route.fulfill({ status: reply.status, headers: cors, json });
@@ -549,8 +570,86 @@ test.describe("app", () => {
       await page.locator("#account-save").click();
       await page.locator("#save-email").fill("ana@example.com");
       await page.locator("#save-send").click();
-      await expect(page.locator("#save-email-error")).toHaveText("That email already has a LangRoll account.");
+      await expect(page.locator("#save-email-error")).toContainText("That email already has a LangRoll account.");
       await expect(page.locator("#save-code-form")).toBeHidden();
+    });
+
+    async function signIn(page, email = "ana@example.com") {
+      await openYou(page);
+      await page.locator("#account-sign-in").click();
+      await expect(page.locator("#save-title")).toHaveText("Sign in");
+      await page.locator("#save-email").fill(email);
+      await page.locator("#save-send").click();
+      await page.locator("#save-code").fill("123456");
+      await page.locator("#save-confirm").click();
+    }
+
+    test("signs in on a phone with guest progress: uploads it first, then merges it into the account", async ({ page }) => {
+      const problems = watchForErrors(page);
+      const calls = await fakeBackend(page, { takenEmails: ["ana@example.com"], me: () => ({ learningLang: "fr", dailyGoalXp: 100 }) });
+      await page.goto("/app/");
+      await onboard(page);
+      await answerQuiz(page);
+      await signIn(page);
+
+      await expect(page.locator("#toast")).toContainText("added to your account");
+      await expect(page.locator("#account-text")).toHaveText("Signed in as ana@example.com");
+      await expect(page.locator("#sign-in-row")).toBeHidden();
+      await expect(page.locator("#account-sign-out")).toBeVisible();
+      expect(calls.verifies.at(-1)).toEqual({ email: "ana@example.com", token: "123456", type: "email" });
+      // The quiz answer went up as the guest before the merge, which was asked for by the account
+      // and proved with the guest's own token.
+      expect(calls.uploads.flat().map((e) => e.kind)).toContain("quiz_answered");
+      expect(calls.log.indexOf("upload")).toBeLessThan(calls.log.indexOf("merge"));
+      expect(calls.merges).toEqual([{ caller: expect.objectContaining({ is_anonymous: false }), guest: expect.objectContaining({ is_anonymous: true }) }]);
+      // The account's settings take over this phone.
+      expect(await page.evaluate(() => [state.lang, state.goal])).toEqual(["fr", 100]);
+      expect(problems).toEqual([]);
+    });
+
+    test("says when there's no account for that email", async ({ page }) => {
+      const calls = await fakeBackend(page);
+      await page.goto("/app/");
+      await onboard(page);
+      await openYou(page);
+      await page.locator("#account-sign-in").click();
+      await page.locator("#save-email").fill("nobody@example.com");
+      await page.locator("#save-send").click();
+      await expect(page.locator("#save-email-error")).toContainText("no LangRoll account with that email");
+      expect(calls.otps).toEqual(["nobody@example.com"]);
+    });
+
+    test("retries a merge the network cut off", async ({ page }) => {
+      let serverDown = true;
+      const calls = await fakeBackend(page, { takenEmails: ["ana@example.com"], merge: () => (serverDown ? { status: 503 } : { status: 200, json: { merged: true, kept: "guest" } }) });
+      await page.goto("/app/");
+      await onboard(page);
+      await signIn(page);
+      await expect(page.locator("#toast")).toHaveText("✅ Signed in");
+      expect(await page.evaluate(() => localStorage.getItem("langroll:merge-guest"))).toBeTruthy();
+
+      serverDown = false;
+      await page.evaluate(() => Sync.pull());
+      expect(calls.merges.at(-1).guest.is_anonymous).toBe(true);
+      expect(await page.evaluate(() => localStorage.getItem("langroll:merge-guest"))).toBeNull();
+    });
+
+    test("signs out after uploading, and the phone starts again as a new guest", async ({ page }) => {
+      const calls = await fakeBackend(page, { takenEmails: ["ana@example.com"] });
+      await page.goto("/app/");
+      await onboard(page);
+      await signIn(page);
+      await expect(page.locator("#account-sign-out")).toBeVisible();
+      await page.locator('#tabbar [data-screen="feed"]').click();
+      await answerQuiz(page);
+      await openYou(page);
+      page.once("dialog", (d) => d.accept());
+      await page.locator("#account-sign-out").click();
+      await expect(page.locator("#onboard")).toBeVisible();
+      expect(calls.uploads.flat().filter((e) => e.kind === "quiz_answered").length).toBeGreaterThan(0);
+      const left = await page.evaluate(() => ["langroll:auth", "langroll:outbox"].map((k) => localStorage.getItem(k)));
+      expect(left[0]).toBeNull();
+      expect(left[1] === null || JSON.parse(left[1]).length === 0).toBe(true);
     });
 
     test("keeps working when sign-in fails", async ({ page }) => {
