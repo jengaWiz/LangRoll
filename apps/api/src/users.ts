@@ -92,8 +92,17 @@ export async function updateProfile(db: Db, id: string, update: ProfileUpdate): 
 /**
  * Deletes everything we store about a learner: the profile row, and through it (on delete
  * cascade) their events, cards, daily progress and feedback. Returns whether there was anything to delete.
+ *
+ * On Supabase it also deletes their sign-in record in `auth.users` (with their email, if they
+ * saved one), in the same transaction, so nothing is left behind if either part fails. Supabase
+ * removes the record's sessions and identities with it. A plain Postgres (local, tests) has no
+ * `auth` schema, so there is nothing more to delete.
  */
 export async function deleteLearner(db: Db, id: string): Promise<boolean> {
-  const { rowCount } = await db.query("delete from app.users where id = $1", [id]);
-  return (rowCount ?? 0) > 0;
+  return db.transaction(async (tx) => {
+    const { rowCount } = await tx.query("delete from app.users where id = $1", [id]);
+    const { rows } = await tx.query<{ found: boolean }>("select to_regclass('auth.users') is not null as found");
+    if (rows[0]!.found) await tx.query("delete from auth.users where id = $1", [id]);
+    return (rowCount ?? 0) > 0;
+  });
 }
