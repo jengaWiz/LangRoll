@@ -1,4 +1,4 @@
-/* global Sync, clipById, LANGS, state, renderContent, setActive, observer, nextItem, Watch, Recorder, dealScenes, shuffle -- the app's globals, used only inside page.evaluate callbacks */
+/* global Sync, clipById, LANGS, state, renderContent, setActive, observer, nextItem, Watch, Recorder, dealScenes, shuffle, refreshFromServer -- the app's globals, used only inside page.evaluate callbacks */
 import { expect, test } from "@playwright/test";
 
 // Fail on any JS error, console error, or broken same-origin request.
@@ -565,14 +565,17 @@ test.describe("app", () => {
     });
 
     test("doesn't take the server's numbers while uploads are still pending", async ({ page }) => {
+      // Uploads keep failing, so the server never hears about the quiz answer and still says 0 XP.
       const calls = await fakeBackend(page, { events: () => ({ status: 503, json: {} }) });
       await page.goto("/app/");
       await onboard(page);
-      const pullsBefore = calls.pulls; // onboarding may pull once, before anything is pending
       await answerQuiz(page);
-      await page.evaluate(() => Sync.pull().catch(() => null));
+      await expect.poll(() => calls.uploads.length).toBeGreaterThan(0);
+      // A pull stops at the failed upload, before it asks for any numbers. This checks the pull
+      // itself rather than counting reads: onboarding's own refresh may still be on its way.
+      expect(await page.evaluate(() => Sync.pull().then(() => "pulled", (e) => e.message))).toMatch(/503/);
+      await page.evaluate(() => refreshFromServer());
       await expect(page.locator("#xp-today")).toHaveText("10");
-      expect(calls.pulls).toBe(pullsBefore);
     });
 
     test("carries an existing deck over to the account once", async ({ page }) => {
